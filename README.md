@@ -8,13 +8,13 @@ The React Native apps I work on at EPAM use this pattern (an MMKV cache plus an 
 
 ## What it does
 
-- **Saves first, sends second.** Every write (POST/PUT/PATCH/DELETE) goes to storage before any network call, so closing the app doesn't lose it. Pass MMKV or AsyncStorage as the storage.
-- **Keeps order.** Requests go out in the order they were made. If one fails and will be retried, the ones behind it wait.
-- **Retries with backoff:** 1s, 2s, 4s ... capped at 60s, up to 5 attempts by default.
-- **Never double-submits.** Each request keeps one `Idempotency-Key` for its whole life, so a retry after a timeout is safe when the server honours the key.
-- **Knows what's worth retrying.** Network errors, timeouts, 429 and 5xx are retried. Other 4xx responses go straight to a failed list the user can retry or discard.
-- **One sender at a time.** Calling `flush()` twice never sends a request twice.
-- **React hook.** `useOfflineQueue(queue)` re-renders on changes (built on `useSyncExternalStore`).
+- Every write (POST/PUT/PATCH/DELETE) is saved to storage before any network call, so closing the app doesn't lose it. Pass MMKV or AsyncStorage as the storage.
+- Requests go out in the order they were made. If one fails and will be retried, the ones behind it wait.
+- Retries back off at 1s, 2s, 4s and so on up to 60s, with 5 attempts by default.
+- Each request keeps one `Idempotency-Key` for its whole life, so a retry after a timeout doesn't create a duplicate when the server honours the key.
+- Network errors, timeouts, 429 and 5xx are retried. Other 4xx responses go to a failed list the user can retry or discard.
+- Calling `flush()` twice never sends a request twice.
+- `useOfflineQueue(queue)` re-renders the component when the queue changes (built on `useSyncExternalStore`).
 
 ## Usage
 
