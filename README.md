@@ -14,6 +14,7 @@ The React Native apps I work on at EPAM use this pattern (an MMKV cache plus an 
 - Each request keeps one `Idempotency-Key` for its whole life, so a retry after a timeout doesn't create a duplicate when the server honours the key.
 - Network errors, timeouts, 429 and 5xx are retried. Other 4xx responses go to a failed list the user can retry or discard.
 - Calling `flush()` twice never sends a request twice.
+- `maxPending` caps how many requests can wait while offline. Past the cap, `enqueue()` throws `QueueFullError` and saves nothing, so the app can ask the user to get online before adding more. Failed requests don't count toward it. There's no cap unless you set one.
 - `useOfflineQueue(queue)` re-renders the component when the queue changes (built on `useSyncExternalStore`).
 
 ## Usage
@@ -52,7 +53,7 @@ function SyncBadge() {
 
 ```
 npm install
-npm test          # ordering, retries, backoff, idempotency keys, restarts, concurrent flushes, fetch mapping, RTL
+npm test          # ordering, retries, backoff, idempotency keys, restarts, concurrent flushes, queue cap, fetch mapping, RTL
 npm run typecheck # library and example screen, against React Native's types
 ```
 
