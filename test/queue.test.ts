@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   MemoryStorage,
   OfflineQueue,
+  QueueFullError,
   fetchSender,
   type QueuedRequest,
   type SendResult,
@@ -150,6 +151,61 @@ describe("OfflineQueue", () => {
     expect(q.snapshot()).toBe(before);
     await q.enqueue({ url: "/a", method: "POST" });
     expect(q.snapshot()).not.toBe(before);
+  });
+});
+
+describe("maxPending", () => {
+  it("refuses a request past the limit and saves nothing for it", async () => {
+    const storage = new MemoryStorage();
+    const q = new OfflineQueue({ storage, send: fakeSender().send, online: false, maxPending: 2 });
+    await q.enqueue({ url: "/a", method: "POST" });
+    await q.enqueue({ url: "/b", method: "POST" });
+    const before = q.snapshot();
+    let notified = 0;
+    q.subscribe(() => (notified += 1));
+
+    const err = await q.enqueue({ url: "/c", method: "POST" }).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(QueueFullError);
+    expect(err).toMatchObject({ limit: 2, message: "offline queue is full (2 pending requests)" });
+    expect(q.snapshot()).toBe(before);
+    expect(notified).toBe(0);
+    expect(JSON.parse(storage.getItem("offline-queue") ?? "{}").pending.map((r: QueuedRequest) => r.url)).toEqual([
+      "/a",
+      "/b",
+    ]);
+  });
+
+  it("makes room again once pending requests are sent", async () => {
+    const { calls, send } = fakeSender();
+    const q = new OfflineQueue({ storage: new MemoryStorage(), send, online: false, maxPending: 1 });
+    await q.enqueue({ url: "/a", method: "POST" });
+    await expect(q.enqueue({ url: "/b", method: "POST" })).rejects.toBeInstanceOf(QueueFullError);
+
+    await q.setOnline(true);
+    await q.enqueue({ url: "/b", method: "POST" });
+
+    expect(calls.map((c) => c.url)).toEqual(["/a", "/b"]);
+  });
+
+  it("doesn't count failed requests, but retryFailed respects the limit", async () => {
+    const { send } = fakeSender([reject()]);
+    const q = new OfflineQueue({ storage: new MemoryStorage(), send, maxPending: 1 });
+    await q.enqueue({ url: "/bad", method: "POST" }); // rejected, moves to failed
+    await q.setOnline(false);
+    await q.enqueue({ url: "/next", method: "POST" }); // allowed: failed doesn't count
+    const id = q.snapshot().failed[0].id;
+
+    await expect(q.retryFailed(id)).rejects.toBeInstanceOf(QueueFullError);
+
+    expect(q.snapshot().failed.map((r) => r.url)).toEqual(["/bad"]);
+    expect(q.snapshot().pending.map((r) => r.url)).toEqual(["/next"]);
+  });
+
+  it("rejects a limit below 1", () => {
+    const opts = { storage: new MemoryStorage(), send: fakeSender().send };
+    expect(() => new OfflineQueue({ ...opts, maxPending: 0 })).toThrow(RangeError);
+    expect(() => new OfflineQueue({ ...opts, maxPending: Number.NaN })).toThrow(RangeError);
   });
 });
 
