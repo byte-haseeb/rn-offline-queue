@@ -58,6 +58,12 @@ export interface QueueOptions {
   maxAttempts?: number;
   /** Milliseconds to wait before attempt n (n starts at 1). Default: 1s, 2s, 4s ... capped at 60s. */
   backoff?: (attempt: number) => number;
+  /**
+   * Most requests allowed to wait in the pending list. Past this, enqueue()
+   * throws QueueFullError and saves nothing, so the app can tell the user.
+   * Failed requests don't count. Default: no limit.
+   */
+  maxPending?: number;
   /** Starting network state. Default true. Wire it to NetInfo in an app. */
   online?: boolean;
   now?: () => number;
@@ -66,6 +72,17 @@ export interface QueueOptions {
 
 export function exponentialBackoff(baseMs = 1000, maxMs = 60_000): (attempt: number) => number {
   return (attempt) => Math.min(maxMs, baseMs * 2 ** Math.max(0, attempt - 1));
+}
+
+/** Thrown by enqueue() and retryFailed() when the pending list is at maxPending. */
+export class QueueFullError extends Error {
+  readonly limit: number;
+
+  constructor(limit: number) {
+    super(`offline queue is full (${limit} pending requests)`);
+    this.name = "QueueFullError";
+    this.limit = limit;
+  }
 }
 
 let counter = 0;
@@ -86,6 +103,7 @@ export class OfflineQueue {
   private readonly send: Sender;
   private readonly key: string;
   private readonly maxAttempts: number;
+  private readonly maxPending: number;
   private readonly backoff: (attempt: number) => number;
   private readonly now: () => number;
   private readonly newId: () => string;
@@ -95,6 +113,8 @@ export class OfflineQueue {
     this.send = opts.send;
     this.key = opts.storageKey ?? "offline-queue";
     this.maxAttempts = opts.maxAttempts ?? 5;
+    this.maxPending = opts.maxPending ?? Infinity;
+    if (!(this.maxPending >= 1)) throw new RangeError("maxPending must be at least 1");
     this.backoff = opts.backoff ?? exponentialBackoff();
     this.now = opts.now ?? Date.now;
     this.newId = opts.newId ?? defaultId;
@@ -112,8 +132,12 @@ export class OfflineQueue {
     this.changed();
   }
 
-  /** Saves a request, then sends it straight away if the device is online. */
+  /**
+   * Saves a request, then sends it straight away if the device is online.
+   * Throws QueueFullError, without saving anything, when maxPending is reached.
+   */
   async enqueue(input: { url: string; method: HttpMethod; body?: unknown; idempotencyKey?: string }): Promise<QueuedRequest> {
+    if (this.pending.length >= this.maxPending) throw new QueueFullError(this.maxPending);
     const t = this.now();
     const req: QueuedRequest = {
       id: this.newId(),
@@ -150,10 +174,14 @@ export class OfflineQueue {
     return this.flushing;
   }
 
-  /** Moves a failed request back to the end of the queue with its attempts reset. */
+  /**
+   * Moves a failed request back to the end of the queue with its attempts reset.
+   * Throws QueueFullError when maxPending is reached; the request stays in the failed list.
+   */
   async retryFailed(id: string): Promise<void> {
     const i = this.failed.findIndex((r) => r.id === id);
     if (i < 0) return;
+    if (this.pending.length >= this.maxPending) throw new QueueFullError(this.maxPending);
     const [req] = this.failed.splice(i, 1);
     req.attempts = 0;
     req.nextAttemptAt = this.now();

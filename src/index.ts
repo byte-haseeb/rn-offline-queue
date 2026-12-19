@@ -1,6 +1,7 @@
 export {
   MemoryStorage,
   OfflineQueue,
+  QueueFullError,
   exponentialBackoff,
   fetchSender,
   type HttpMethod,
